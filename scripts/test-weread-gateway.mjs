@@ -31,7 +31,7 @@ globalThis.fetch = async (url, init) => {
   assert.equal(url, "https://i.weread.qq.com/api/agent/gateway");
   const request = JSON.parse(init.body);
   requests.push(request);
-  assert.equal(request.skill_version, "1.0.6");
+  assert.equal(request.skill_version, "1.0.7");
   assert.equal(request.params, undefined);
 
   switch (request.api_name) {

@@ -52,6 +52,7 @@ Chrome Manifest V3 插件，用于把微信读书书架、阅读进度、划线�
 
 - 封面：url 或 files。
 - 阅读进度：number。
+- 开始阅读时间、最近阅读时间：date 或 rich text。
 - 作者、WeRead ID：rich text 或 select。
 - URL：url 或 rich text。
 - 阅读状态：select、status 或 rich text。
@@ -106,6 +107,8 @@ npm run build
 
 ## 说明
 
-扩展通过 `POST https://i.weread.qq.com/api/agent/gateway` 读取微信读书数据，每次请求携带 `skill_version` 和与 `api_name` 同层的业务参数。API Key 保存在扩展的本地存储中。当前适配[微信读书官方 Skill 1.0.6](https://github.com/Tencent/WeChatReading/blob/main/skills/SKILL.md)。
+扩展通过 `POST https://i.weread.qq.com/api/agent/gateway` 读取微信读书数据，每次请求携带 `skill_version` 和与 `api_name` 同层的业务参数。API Key 保存在扩展的本地存储中。当前适配[微信读书官方 Skill 1.0.7](https://github.com/Tencent/WeChatReading/blob/main/skills/SKILL.md)。
+
+配置「开始阅读时间」并保存后，点击「读取书架」刷新数据。对已开始阅读、进度接口缺少起读时间的书籍，扩展会通过 `/book/readinfo` 补取 `readingBookDate`，缺少时使用明细中的 `readDetail.beginReadingDate`。如果仍无法取得日期，同步时会跳过这个字段，保留 Notion 中已有的值。
 
 书籍 URL 优先使用接口返回的 `readerLink`（阅读器链接），缺少时使用 `deepLink`（书籍详情链接）。两个字段均缺失时省略 URL。成功响应附带 `upgrade_info` 时，扩展会继续处理本次数据，在读取书架或同步完成后显示一次升级提示和接口提供的下载地址。

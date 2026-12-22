@@ -45,6 +45,13 @@ interface WeReadProgressResponse extends WeReadGatewayResponse {
   book?: ProgressLike;
 }
 
+interface BookReadInfoResponse extends WeReadGatewayResponse {
+  readingBookDate?: number;
+  readDetail?: {
+    beginReadingDate?: number;
+  };
+}
+
 interface NotebookBookLike {
   bookId?: string | number;
   book?: BookLike;
@@ -121,7 +128,7 @@ interface ChapterInfosResponse extends WeReadGatewayResponse {
 }
 
 const WEREAD_GATEWAY_URL = "https://i.weread.qq.com/api/agent/gateway";
-const WEREAD_SKILL_VERSION = "1.0.6";
+const WEREAD_SKILL_VERSION = "1.0.7";
 const WEREAD_PAGE_SIZE = 100;
 const PROGRESS_CONCURRENCY = 8;
 
@@ -167,12 +174,24 @@ async function enrichBooksWithProgress(
           progress,
           status: getReadingStatus(progress, finishReading, started),
           startReadAt: includeStartReadAt
-            ? unixSecondsToIso(progressRecord?.startReadingTime) ?? book.startReadAt
+            ? unixSecondsToIso(firstNumberOrUndefined(progressRecord?.startReadingTime)) ?? book.startReadAt
             : undefined,
           lastReadAt: started ? unixSecondsToIso(progressRecord?.updateTime) ?? book.lastReadAt : undefined
         };
       } catch {
         enrichedBooks[index] = book;
+      }
+
+      const currentBook = enrichedBooks[index];
+      if (!includeStartReadAt || currentBook.startReadAt || currentBook.status === "未开始") {
+        continue;
+      }
+      try {
+        const info = await request<BookReadInfoResponse>("/book/readinfo", { bookId: book.bookId });
+        const startTime = firstNumberOrUndefined(info.readingBookDate, info.readDetail?.beginReadingDate);
+        enrichedBooks[index] = { ...currentBook, startReadAt: unixSecondsToIso(startTime) };
+      } catch {
+        // Keep the book's progress when the optional reading details are unavailable.
       }
     }
   }

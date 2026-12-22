@@ -43,3 +43,43 @@ assert.deepEqual(
 );
 
 console.log("Integer 1 means 1%, fractional progress is supported, and finished books show 100%");
+
+const progressById = {
+  reading: { progress: 21 },
+  finished: { progress: 100 },
+  legacy: { progress: 15, startReadingTime: 1704067200 },
+  unread: { progress: 0, isStartReading: 0 },
+  missing: { progress: 0, isStartReading: 1 },
+  failed: { progress: 42, updateTime: 1704153600 }
+};
+const detailRequests = [];
+globalThis.fetch = async (_url, init) => {
+  const { api_name, bookId } = JSON.parse(init.body);
+  if (api_name === "/shelf/sync") {
+    return response({ books: Object.keys(progressById).map((id) => ({ bookId: id, title: id })) });
+  }
+  if (api_name === "/book/getprogress") return response({ book: progressById[bookId] });
+  if (api_name === "/book/readinfo") {
+    detailRequests.push(bookId);
+    if (bookId === "failed") return response({ errcode: -1, errmsg: "明细暂不可用" });
+    if (bookId === "missing") return response({ showDetail: 0, readingBookDate: 0 });
+    return response({
+      readingBookDate: bookId === "reading" ? 1704067200 : undefined,
+      readDetail: { beginReadingDate: 1704153600 }
+    });
+  }
+  throw new Error(`Unexpected API: ${api_name}`);
+};
+
+const withDates = await fetchWeReadBooks("wrk-test", { includeStartReadAt: true });
+const byId = Object.fromEntries(withDates.map((book) => [book.bookId, book]));
+assert.deepEqual(detailRequests.sort(), ["failed", "finished", "missing", "reading"]);
+assert.equal(byId.reading.startReadAt, "2024-01-01T00:00:00.000Z");
+assert.equal(byId.finished.startReadAt, "2024-01-02T00:00:00.000Z");
+assert.equal(byId.legacy.startReadAt, "2024-01-01T00:00:00.000Z");
+assert.equal(byId.unread.startReadAt, undefined);
+assert.equal(byId.missing.startReadAt, undefined);
+assert.equal(byId.failed.startReadAt, undefined);
+assert.equal(byId.failed.progress, 42);
+assert.equal(byId.failed.lastReadAt, "2024-01-02T00:00:00.000Z");
+console.log("Missing start dates use readinfo only for started books, preserving legacy dates and progress on failure");

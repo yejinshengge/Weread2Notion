@@ -12,6 +12,7 @@ const upgradeMessage = "微信读书接口有可用更新";
 
 function createBackground({
   existingPage = true, overwrite = true, useNotionCover = true, upgradeApis = [],
+  mapStartReadAt = false, readInfo = { readingBookDate: 1704067200 },
   notebookPage = { books: [{ book, noteCount: 1 }], hasMore: 0 }
 } = {}) {
   let listener;
@@ -30,6 +31,11 @@ function createBackground({
       { propertyName: "Author", sourceType: "field", sourceField: "author", overwriteOnUpdate: overwrite }
     ]
   };
+  if (mapStartReadAt) {
+    settings.fieldMappings.push({
+      propertyName: "Started", sourceType: "field", sourceField: "startReadAt", overwriteOnUpdate: true
+    });
+  }
   const chrome = {
     action: { onClicked: { addListener() {} } },
     runtime: {
@@ -43,13 +49,14 @@ function createBackground({
     const body = init.body ? JSON.parse(init.body) : {};
     requests.push({ hostname, path, method: init.method, body });
     if (hostname === "i.weread.qq.com") {
-      assert.equal(body.skill_version, "1.0.6");
+      assert.equal(body.skill_version, "1.0.7");
       const reply = (data) => json(upgradeApis.includes(body.api_name)
         ? { ...data, upgrade_info: { message: upgradeMessage } }
         : data);
       switch (body.api_name) {
         case "/shelf/sync": return reply({ books: [book] });
         case "/book/getprogress": return reply({ book: { progress: 1 } });
+        case "/book/readinfo": return reply(readInfo);
         case "/user/notebooks": return reply(notebookPage);
         case "/book/chapterinfo": return reply({ chapters: [{ chapterUid: 1, title: "第一章" }] });
         case "/book/bookmarklist": return reply({ updated: [{ bookmarkId: "note", chapterUid: 1, markText: "最新划线" }] });
@@ -60,7 +67,8 @@ function createBackground({
     assert.equal(hostname, "api.notion.com");
     if (path === "/v1/data_sources/ds") {
       return json({ properties: {
-        Name: { id: "title", type: "title" }, ID: { id: "id", type: "rich_text" }, Author: { id: "author", type: "rich_text" }
+        Name: { id: "title", type: "title" }, ID: { id: "id", type: "rich_text" }, Author: { id: "author", type: "rich_text" },
+        Started: { id: "started", type: "date" }
       } });
     }
     if (path === "/v1/data_sources/ds/query") return list(existingPage ? [{ id: "page" }] : []);
@@ -94,7 +102,7 @@ function createBackground({
   return {
     requests, progress, pageBlocks, childrenById,
     readShelf: () => sendRequest({ type: "FETCH_WEREAD_BOOKS" }),
-    send: (syncHighlights) => sendRequest({ type: "SYNC_BOOKS", books: [book], syncHighlights })
+    send: (syncHighlights, books = [book]) => sendRequest({ type: "SYNC_BOOKS", books, syncHighlights })
   };
 }
 
@@ -161,6 +169,7 @@ test("进度和划线接口附带升级通知时，每次操作返回数据和�
   assert.equal(shelf.ok, true);
   assert.equal(shelf.data[0].progress, 1);
   assert.equal(shelf.wereadUpgradeNotice, upgradeMessage);
+  assert.ok(!background.requests.some(({ body }) => body.api_name === "/book/readinfo"));
 
   assert.deepEqual(await background.send(true), {
     ok: true, data: { created: 0, updated: 1, skipped: 0, failed: [] }, wereadUpgradeNotice: upgradeMessage
@@ -168,6 +177,32 @@ test("进度和划线接口附带升级通知时，每次操作返回数据和�
   const root = background.pageBlocks.find((block) => block.type === "callout");
   assert.ok(background.childrenById.get(root.id).some((block) => textOf(block) === "最新划线"));
   assert.equal((await background.send(false)).wereadUpgradeNotice, undefined);
+});
+
+test("映射开始阅读时间后，通过单书明细补齐日期并写入 Notion", async () => {
+  const background = createBackground({ mapStartReadAt: true, upgradeApis: ["/book/readinfo"] });
+  const shelf = await background.readShelf();
+  assert.equal(shelf.ok, true);
+  assert.equal(shelf.wereadUpgradeNotice, upgradeMessage);
+  assert.equal(shelf.data[0].startReadAt, "2024-01-01T00:00:00.000Z");
+  const details = background.requests.filter(({ body }) => body.api_name === "/book/readinfo");
+  assert.deepEqual(details.map(({ body }) => body), [
+    { api_name: "/book/readinfo", skill_version: "1.0.7", bookId: book.bookId }
+  ]);
+  const result = await background.send(false, shelf.data);
+  assert.equal(result.data.updated, 1);
+  const update = background.requests.find(({ method }) => method === "PATCH");
+  assert.deepEqual(update.body.properties.Started, { date: { start: "2024-01-01T00:00:00.000Z" } });
+});
+
+test("阅读明细缺少起读日期时，即使允许覆盖也跳过 Notion 日期字段", async () => {
+  const background = createBackground({ mapStartReadAt: true, readInfo: { showDetail: 0 } });
+  const shelf = await background.readShelf();
+  assert.equal(shelf.data[0].startReadAt, undefined);
+  const result = await background.send(false, shelf.data);
+  assert.equal(result.data.updated, 1);
+  const update = background.requests.find(({ method }) => method === "PATCH");
+  assert.ok(!Object.hasOwn(update.body.properties, "Started"));
 });
 
 test("笔记本缺少书籍列表时保留 Notion 原划线", async () => {
